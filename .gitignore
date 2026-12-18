@@ -1,0 +1,6 @@
+# Временные файлы
+.env
+node_modules/
+data/
+cache/
+*.log
