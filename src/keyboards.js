@@ -39,18 +39,26 @@ export function weeksKeyboard(corpusId, weeks, todayIso = localIsoDate(new Date(
   return Markup.inlineKeyboard(rows);
 }
 
-export function formatKeyboard(corpusId, group, weekStart = '', weekEnd = '') {
+function notifyButton(viewPrefix, corpusId, group, suffix, isDefault) {
+  if (isDefault) {
+    return Markup.button.callback('🔕 Отключить уведомления', `unsub:${viewPrefix}:${corpusId}:${group}${suffix}`);
+  }
+  return Markup.button.callback('⭐ Сделать моей группой', `mydef:${viewPrefix}:${corpusId}:${group}${suffix}`);
+}
+
+export function formatKeyboard(corpusId, group, weekStart = '', weekEnd = '', isDefault = false) {
   const suffix = weekSuffix(weekStart, weekEnd);
   return Markup.inlineKeyboard([
     [
       Markup.button.callback('📄 Текст', `fmt:text:${corpusId}:${group}${suffix}`),
       Markup.button.callback('🖼 Картинка', `fmt:image:${corpusId}:${group}${suffix}`),
     ],
+    [notifyButton('fmt', corpusId, group, suffix, isDefault)],
     [Markup.button.callback('‹ Другая группа', `corpus:${corpusId}`)],
   ]);
 }
 
-export function resultKeyboard(corpusId, group, format, weekStart = '', weekEnd = '') {
+export function resultKeyboard(corpusId, group, format, weekStart = '', weekEnd = '', isDefault = false) {
   const other = format === 'text' ? 'image' : 'text';
   const otherLabel = other === 'text' ? '📄 Текст' : '🖼 Картинка';
   const suffix = weekSuffix(weekStart, weekEnd);
@@ -59,8 +67,40 @@ export function resultKeyboard(corpusId, group, format, weekStart = '', weekEnd 
       Markup.button.callback(otherLabel, `fmt:${other}:${corpusId}:${group}${suffix}`),
       Markup.button.callback('🔁 Другая неделя', `corpus:${corpusId}`),
     ],
+    [notifyButton(`res:${format}`, corpusId, group, suffix, isDefault)],
     [Markup.button.callback('🎓 Меню', 'start')],
   ]);
+}
+
+export function parseNotifyPayload(text) {
+  // mydef:fmt:CORPUS:GROUP[:start:end]
+  // mydef:res:FORMAT:CORPUS:GROUP[:start:end]
+  // unsub:fmt:CORPUS:GROUP[:start:end]
+  // unsub:res:FORMAT:CORPUS:GROUP[:start:end]
+  const s = String(text || '');
+  let m = /^(fmt):([^:]+):(.+?)(?::(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2}))?$/.exec(s);
+  if (m) {
+    return {
+      view: 'fmt',
+      corpusId: m[2],
+      group: m[3],
+      format: null,
+      weekStart: m[4] || null,
+      weekEnd: m[5] || null,
+    };
+  }
+  m = /^res:(text|image):([^:]+):(.+?)(?::(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2}))?$/.exec(s);
+  if (m) {
+    return {
+      view: 'res',
+      format: m[1],
+      corpusId: m[2],
+      group: m[3],
+      weekStart: m[4] || null,
+      weekEnd: m[5] || null,
+    };
+  }
+  return null;
 }
 
 export function dayChip(day) {

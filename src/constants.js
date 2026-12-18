@@ -1,6 +1,11 @@
 export const SITE_URL = 'https://xn--80awdy.xn--p1ai/raspisanie/';
 export const SCHOOL_NAME = 'ГАПОУ СО «АМТ»';
 
+// Утренний контрольный снимок расписания: 07:00 по Екатеринбургу.
+export const SNAPSHOT_TIMEZONE = 'Asia/Yekaterinburg';
+export const SNAPSHOT_HOUR = 7;
+export const SNAPSHOT_KEEP_DAYS = 21;
+
 export const MOBILE_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 

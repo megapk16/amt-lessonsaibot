@@ -10,6 +10,7 @@ dotenv.config({ path: path.join(ROOT, '.env') });
 export const ROOT_DIR = ROOT;
 export const DATA_DIR = path.join(ROOT, 'data');
 export const CACHE_DIR = path.join(ROOT, 'cache');
+export const SNAPSHOTS_DIR = path.join(DATA_DIR, 'snapshots');
 export const USERS_FILE = path.join(DATA_DIR, 'users.json');
 
 export const BOT_TOKEN = process.env.BOT_TOKEN || '';
@@ -18,5 +19,6 @@ export const PAGE_TTL_MS = Number(process.env.PAGE_TTL_MIN || 10) * 60 * 1000;
 
 export function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(SNAPSHOTS_DIR, { recursive: true });
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 }

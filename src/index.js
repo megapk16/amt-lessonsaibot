@@ -6,6 +6,7 @@ import { getUser, setUser } from './users.js';
 import { renderScheduleText, formatWeekRange } from './render-text.js';
 import { renderScheduleImage } from './render-image.js';
 import { startHealthServer } from './health.js';
+import { startMorningScheduler } from './changes.js';
 import {
   corpusKeyboard,
   formatKeyboard,
@@ -13,6 +14,7 @@ import {
   loadingKeyboard,
   parseFmtPayload,
   parseGroupPayload,
+  parseNotifyPayload,
   resultKeyboard,
   weeksKeyboard,
 } from './keyboards.js';
@@ -55,8 +57,8 @@ async function sendMainMenu(ctx, text) {
 
 bot.start(async (ctx) => {
   const user = getUser(ctx.from.id);
-  const text = user.corpus && user.group
-    ? `👋 С возвращением! Ваша группа: <b>${user.group}</b>.\nВыберите корпус:`
+  const text = user.myCorpus && user.myGroup
+    ? `👋 С возвращением! Ваша группа: <b>${user.myGroup}</b>.\nКаждое утро в 7:00 присылаю изменения в её расписании, если они появятся.\nВыберите корпус:`
     : '👋 Привет! Это бот расписания ГАПОУ СО «АМТ».\nВыберите <b>корпус</b>, в котором учится ваша группа:';
   await sendMainMenu(ctx, text);
 });
@@ -67,7 +69,10 @@ bot.help(async (ctx) => {
       '/start — выбрать корпус и группу\n' +
       '/menu — меню выбора\n' +
       '/help — эта справка\n\n' +
-      'Расписание берётся с сайта техникума и присылается текстом или картинкой.',
+      'Расписание берётся с сайта техникума и присылается текстом или картинкой.\n\n' +
+      'Чтобы получать уведомления об изменениях: выберите свою группу и нажмите «⭐ Сделать моей группой». ' +
+      'Каждое утро в 7:00 бот проверяет расписание и присылает изменения, если они появились. ' +
+      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».',
   );
 });
 
@@ -120,7 +125,9 @@ bot.action(/^week:([^:]+):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/, async (ctx)
     await ctx.answerCbQuery('Загружаю список групп…').catch(() => {});
     const sheets = await getWeekSheets(week);
     const user = getUser(ctx.from.id);
-    const hint = user.group ? `\nСейчас выбрана группа: <b>${user.group}</b>.` : '';
+    const hint = user.myGroup && user.myCorpus === corpus.id
+      ? `\nВаша группа по умолчанию: <b>${user.myGroup}</b>.`
+      : (user.group ? `\nВ прошлый раз выбрана группа: <b>${user.group}</b>.` : '');
     await editOrReply(
       ctx,
       `📅 <b>${corpus.title}</b>\n${week.label}${hint}\nВыберите группу:`,
@@ -140,9 +147,43 @@ bot.action(/^group:(.+)$/, async (ctx) => {
   const { corpusId, group, weekStart, weekEnd } = payload;
   const user = getUser(ctx.from.id);
   setUser(ctx.from.id, { corpus: corpusId, group });
+  const isDefault = user.myCorpus === corpusId && user.myGroup === group;
   const wish = user.format === 'text' ? 'текст' : user.format === 'image' ? 'картинку' : null;
   const text = `Группа <b>${group}</b>.\nВ каком виде прислать расписание?` + (wish ? ` (в прошлый раз вы выбирали ${wish})` : '');
-  await answerSafe(ctx, text, formatKeyboard(corpusId, group, weekStart || '', weekEnd || ''));
+  await answerSafe(ctx, text, formatKeyboard(corpusId, group, weekStart || '', weekEnd || '', isDefault));
+});
+
+bot.action(/^(mydef|unsub):(.+)$/, async (ctx) => {
+  const kind = ctx.match[1];
+  const payload = parseNotifyPayload(ctx.match[2]);
+  if (!payload) {
+    await answerSafe(ctx, 'Не понял кнопку. Нажмите /start');
+    return;
+  }
+  const userId = ctx.from.id;
+  const makeDefault = kind === 'mydef';
+  setUser(userId, makeDefault
+    ? { myCorpus: payload.corpusId, myGroup: payload.group }
+    : { myCorpus: null, myGroup: null });
+
+  const kb = payload.view === 'res'
+    ? resultKeyboard(payload.corpusId, payload.group, payload.format, payload.weekStart || '', payload.weekEnd || '', makeDefault)
+    : formatKeyboard(payload.corpusId, payload.group, payload.weekStart || '', payload.weekEnd || '', makeDefault);
+
+  try {
+    await ctx.answerCbQuery(
+      makeDefault
+        ? `Группа ${payload.group} сохранена — каждое утро буду присылать изменения`
+        : 'Уведомления об изменениях отключены',
+    );
+  } catch {
+    // запрос мог устареть
+  }
+  try {
+    await ctx.editMessageReplyMarkup(kb.reply_markup);
+  } catch {
+    // сообщение могло быть удалено или не изменялось
+  }
 });
 
 async function sendSchedule(ctx, corpusId, group, format, weekStart, weekEnd) {
@@ -166,7 +207,9 @@ async function sendSchedule(ctx, corpusId, group, format, weekStart, weekEnd) {
     weekLabel: week.label,
     weekRange: formatWeekRange(week.start, week.end),
   };
-  const keyboard = resultKeyboard(corpusId, group, format, week.start, week.end);
+  const user = getUser(userId);
+  const isDefault = user.myCorpus === corpusId && user.myGroup === group;
+  const keyboard = resultKeyboard(corpusId, group, format, week.start, week.end, isDefault);
 
   if (format === 'image') {
     const png = renderScheduleImage(schedule, meta);
@@ -205,6 +248,8 @@ bot.catch((err, ctx) => {
 
 // На Render сервис должен слушать порт из PORT; локально PORT не задан — сервер не поднимается.
 startHealthServer();
+
+startMorningScheduler(bot);
 
 bot.launch().then(
   () => {

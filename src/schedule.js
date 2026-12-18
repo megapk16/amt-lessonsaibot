@@ -1,5 +1,6 @@
 ﻿import ExcelJS from 'exceljs';
 import { WEEKDAYS } from './constants.js';
+import { bellGridFor } from './bells.js';
 
 function collapseSpaces(s) {
   return String(s).replace(/[ \t\r\n]+/g, ' ').trim();
@@ -97,6 +98,25 @@ function bellPairForRow(dayName, row, bellRows) {
   // bellRows — массив { pair, r1, r2 } для конкретного дня
   const hit = bellRows.find((b) => row >= b.r1 && row <= b.r2);
   return hit ? hit.pair : null;
+}
+
+/**
+ * Определяет номер пары по времени из столбца «Время» и сетке звонков дня.
+ * Нужно, когда в столбце «Пара» номер не указан (в таблицах техникума так бывает
+ * у 2 пары понедельника, которая стоит после «ОБЕД»).
+ */
+function pairFromTimes(grid, texts) {
+  const rows = (grid && grid.rows) || [];
+  for (const text of texts || []) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!s || /^ОБЕД/i.test(s)) continue;
+    const m = /(\d{1,2}:\d{2})\s*[-–—]?\s*(\d{1,2}:\d{2})/.exec(s);
+    if (!m) continue;
+    const range = `${m[1]}–${m[2]}`;
+    const hit = rows.find((row) => row.pair > 0 && (row.times || []).some((t) => normalizeTime(t) === range));
+    if (hit) return hit.pair;
+  }
+  return null;
 }
 
 /**
@@ -238,6 +258,7 @@ export function parseSheet(ws, options = {}) {
     let emptyStreak = 0;
     let lastBlock = null;
     const blocks = [];
+    const dayGrid = bellGridFor(groupName, day.name);
     for (let r = dataStart; r <= dataLimit; r++) {
       const rawSubject = valueAt(r, day.dayStart);
 
@@ -271,9 +292,19 @@ export function parseSheet(ws, options = {}) {
       const pairRaw = day.pairCol ? valueAt(r, day.pairCol) : '';
       const roomRaw = day.roomCol ? valueAt(r, day.roomCol) : '';
       const pairText = /^\d+$/.test(pairRaw) ? pairRaw : (/^-$/.test(pairRaw) ? '-' : '');
+      const timeTexts = [];
+      if (day.timeCol) {
+        const anchor = anchorFor(r, day.dayStart);
+        const lastRow = Math.min(Math.max(anchor.r2, r), dataLimit);
+        for (let rr = Math.min(anchor.r, r); rr <= lastRow; rr++) {
+          const t = valueAt(rr, day.timeCol);
+          if (t && !/^ОБЕД/i.test(t) && /\d{1,2}:\d{2}/.test(t) && !timeTexts.includes(t)) timeTexts.push(t);
+        }
+      }
       blocks.push({
         type: 'lesson',
         rawPair: pairText,
+        timeTexts,
         subject: rawSubject,
         room: roomRaw.replace(/\s+/g, ''),
         teacher: '',
@@ -283,8 +314,9 @@ export function parseSheet(ws, options = {}) {
     }
 
     // 3.1. Номера пар: берём из колонки «Пара», если она есть; если пусто/нет —
-    // нумеруем подряд (1-й блок = 1 пара, 2-й = 2 пара и т.д.). Служебные строки «-»
-    // (Линейка, Час куратора) — это pair = 0.
+    // определяем по времени из колонки «Время» и сетке звонков дня (например,
+    // 2 пара понедельника стоит после «ОБЕД» и в колонке «Пара» может быть не указана);
+    // в крайнем случае нумеруем подряд. Служебные строки «-» (Линейка, Час куратора) — pair = 0.
     let seq = 0;
     const prep = [];
     const byPair = new Map();
@@ -295,9 +327,10 @@ export function parseSheet(ws, options = {}) {
       } else if (/^\d+$/.test(b.rawPair) && Number(b.rawPair) > seq) {
         pair = Number(b.rawPair);
       } else {
-        pair = seq + 1;
+        const byTime = pairFromTimes(dayGrid, b.timeTexts);
+        pair = byTime != null ? byTime : seq + 1;
       }
-      if (pair > 0) seq = pair;
+      if (pair > 0) seq = Math.max(seq, pair);
 
       if (pair === 0) {
         const subst = b.subject.replace(/\s+/g, ' ').trim();

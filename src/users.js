@@ -32,6 +32,8 @@ export function getUser(id) {
     corpus: u.corpus || null,
     group: u.group || null,
     format: u.format || null,
+    myCorpus: u.myCorpus || null,
+    myGroup: u.myGroup || null,
   };
 }
 
@@ -41,4 +43,14 @@ export function setUser(id, patch) {
   users[key] = { ...(users[key] || {}), ...patch };
   save();
   return users[key];
+}
+
+/** Пользователи, выбравшие группу по умолчанию (им приходят утренние уведомления). */
+export function getSubscribers() {
+  load();
+  const list = [];
+  for (const [id, u] of Object.entries(users)) {
+    if (u && u.myCorpus && u.myGroup) list.push({ id, corpus: u.myCorpus, group: u.myGroup });
+  }
+  return list;
 }
