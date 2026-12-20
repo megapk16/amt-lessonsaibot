@@ -28,6 +28,13 @@ if (!BOT_TOKEN) {
 const bot = new Telegraf(BOT_TOKEN);
 const TELEGRAM_TEXT_LIMIT = 3800;
 
+// Запоминаем каждого, кто пишет боту или жмёт кнопки: /start, выбор корпуса/недели/группы,
+// получение расписания и т.д. — все они попадут в рассылку объявлений.
+bot.use((ctx, next) => {
+  if (ctx.from && !ctx.from.is_bot) registerUser(ctx.from.id);
+  return next();
+});
+
 async function editOrReply(ctx, text, extra) {
   try {
     await ctx.editMessageText(text, { parse_mode: 'HTML', ...extra });
