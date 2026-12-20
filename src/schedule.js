@@ -249,6 +249,24 @@ export function parseSheet(ws, options = {}) {
 
   const groupName = String(ws.name || '').trim();
 
+  // 2.8. Карта «строка → номер пары» по колонке «Пара» будних дней (Вт–Пт, обычно H).
+  // У среды–пятницы в таблице техникума нет своей колонки «Пара», но строки общие:
+  // номер пары определяется тем, в какой диапазон строк попадает занятие.
+  const weekdayRef = days.find((d) => d.pairCol && !/понедельник|суббот/i.test(d.name));
+  const rowPairMap = new Map();
+  if (weekdayRef) {
+    let curPair = null;
+    const scanLimit = Math.min(ws.rowCount || headerRow + 60, headerRow + 60);
+    for (let r = headerRow + 3; r <= scanLimit; r++) {
+      const a = anchorFor(r, weekdayRef.pairCol);
+      if (a.r === r) {
+        const t = getText(a.r, a.c);
+        if (/^\d+$/.test(t)) curPair = Number(t);
+      }
+      if (curPair != null) rowPairMap.set(r, curPair);
+    }
+  }
+
   // 3. Читаем строки с занятиями: собираем блоки (предмет + каб. + преподаватель)
   const dataStart = headerRow + 3;
   const dataLimit = Math.min(ws.rowCount || dataStart + 40, dataStart + 45);
@@ -259,6 +277,7 @@ export function parseSheet(ws, options = {}) {
     let lastBlock = null;
     const blocks = [];
     const dayGrid = bellGridFor(groupName, day.name);
+    const useWeekdayRowGrid = !day.pairCol && !/понедельник|суббот/i.test(day.name);
     for (let r = dataStart; r <= dataLimit; r++) {
       const rawSubject = valueAt(r, day.dayStart);
 
@@ -292,9 +311,9 @@ export function parseSheet(ws, options = {}) {
       const pairRaw = day.pairCol ? valueAt(r, day.pairCol) : '';
       const roomRaw = day.roomCol ? valueAt(r, day.roomCol) : '';
       const pairText = /^\d+$/.test(pairRaw) ? pairRaw : (/^-$/.test(pairRaw) ? '-' : '');
+      const anchor = anchorFor(r, day.dayStart);
       const timeTexts = [];
       if (day.timeCol) {
-        const anchor = anchorFor(r, day.dayStart);
         const lastRow = Math.min(Math.max(anchor.r2, r), dataLimit);
         for (let rr = Math.min(anchor.r, r); rr <= lastRow; rr++) {
           const t = valueAt(rr, day.timeCol);
@@ -304,6 +323,7 @@ export function parseSheet(ws, options = {}) {
       blocks.push({
         type: 'lesson',
         rawPair: pairText,
+        row: anchor.r,
         timeTexts,
         subject: rawSubject,
         room: roomRaw.replace(/\s+/g, ''),
@@ -313,10 +333,10 @@ export function parseSheet(ws, options = {}) {
       lastBlock = blocks[blocks.length - 1];
     }
 
-    // 3.1. Номера пар: берём из колонки «Пара», если она есть; если пусто/нет —
-    // определяем по времени из колонки «Время» и сетке звонков дня (например,
-    // 2 пара понедельника стоит после «ОБЕД» и в колонке «Пара» может быть не указана);
-    // в крайнем случае нумеруем подряд. Служебные строки «-» (Линейка, Час куратора) — pair = 0.
+    // 3.1. Номера пар: берём из колонки «Пара» (понедельник — B, будни — H, суббота — своя),
+    // если она есть; если пусто/нет — для среды–пятницы берём номер по строке из общей сетки
+    // будних дней (колонка H), иначе по времени из колонки «Время» и сетке звонков дня.
+    // В крайнем случае нумеруем подряд. Служебные строки «-» (Линейка, Час куратора) — pair = 0.
     let seq = 0;
     const prep = [];
     const byPair = new Map();
@@ -326,6 +346,8 @@ export function parseSheet(ws, options = {}) {
         pair = 0;
       } else if (/^\d+$/.test(b.rawPair) && Number(b.rawPair) > seq) {
         pair = Number(b.rawPair);
+      } else if (useWeekdayRowGrid && rowPairMap.has(b.row)) {
+        pair = rowPairMap.get(b.row);
       } else {
         const byTime = pairFromTimes(dayGrid, b.timeTexts);
         pair = byTime != null ? byTime : seq + 1;
