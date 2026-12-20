@@ -1,8 +1,9 @@
 import { Telegraf } from 'telegraf';
-import { BOT_TOKEN } from './config.js';
+import { ADMIN_IDS, BOT_TOKEN } from './config.js';
 import { getCorpora, getWeekSheets } from './cache.js';
 import { findCorpus, findWeek } from './resolve.js';
-import { getUser, setUser } from './users.js';
+import { getAllUserIds, getUser, registerUser, setUser } from './users.js';
+import { broadcastAll } from './broadcast.js';
 import { renderScheduleText, formatWeekRange } from './render-text.js';
 import { renderScheduleImage } from './render-image.js';
 import { startHealthServer } from './health.js';
@@ -56,6 +57,7 @@ async function sendMainMenu(ctx, text) {
 }
 
 bot.start(async (ctx) => {
+  registerUser(ctx.from.id);
   const user = getUser(ctx.from.id);
   const text = user.myCorpus && user.myGroup
     ? `👋 С возвращением! Ваша группа: <b>${user.myGroup}</b>.\nКаждое утро в 7:00 присылаю изменения в её расписании, если они появятся.\nВыберите корпус:`
@@ -78,6 +80,31 @@ bot.help(async (ctx) => {
 
 bot.command('menu', async (ctx) => {
   await sendMainMenu(ctx, 'Выберите корпус:');
+});
+
+bot.command('announce', async (ctx) => {
+  if (!ADMIN_IDS.includes(ctx.from.id)) {
+    console.log(`[announce] отказ: id ${ctx.from.id} не указан в ADMIN_ID (${ADMIN_IDS.join(',') || 'не задан'})`);
+    return;
+  }
+  const text = String(ctx.payload || '').trim();
+  if (!text) {
+    await ctx.reply('Использование: /announce текст объявления (разошлётся всем пользователям бота).');
+    return;
+  }
+  await ctx.reply('Рассылаю объявление всем пользователям…');
+  try {
+    const res = await broadcastAll({
+      telegram: bot.telegram,
+      text,
+      log: (line) => console.log(line),
+    });
+    await ctx.reply(
+      `Готово: отправлено ${res.sent} из ${res.total}` + (res.failed ? `, не доставлено ${res.failed} (заблокировали бота и т.п.).` : '.'),
+    );
+  } catch (err) {
+    await ctx.reply(`Не удалось разослать: ${err.message}`);
+  }
 });
 
 bot.on('text', async (ctx) => {
@@ -248,6 +275,9 @@ bot.catch((err, ctx) => {
 
 // На Render сервис должен слушать порт из PORT; локально PORT не задан — сервер не поднимается.
 startHealthServer();
+
+console.log(`Админ-команда /announce: ${ADMIN_IDS.length ? `включена (ADMIN_ID: ${ADMIN_IDS.join(', ')})` : 'выключена — не задан ADMIN_ID'}`);
+console.log(`Сохранено пользователей для рассылки: ${getAllUserIds().length}`);
 
 startMorningScheduler(bot);
 

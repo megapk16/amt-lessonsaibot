@@ -14,6 +14,12 @@ export const SNAPSHOTS_DIR = path.join(DATA_DIR, 'snapshots');
 export const USERS_FILE = path.join(DATA_DIR, 'users.json');
 
 export const BOT_TOKEN = process.env.BOT_TOKEN || '';
+// Telegram ID администратора(ов) для команды /announce (несколько — через запятую)
+export const ADMIN_IDS = String(process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter((s) => /^\d+$/.test(s))
+  .map(Number);
 export const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MIN || 30) * 60 * 1000;
 export const PAGE_TTL_MS = Number(process.env.PAGE_TTL_MIN || 10) * 60 * 1000;
 

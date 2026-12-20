@@ -54,3 +54,19 @@ export function getSubscribers() {
   }
   return list;
 }
+
+/** Запоминает, что пользователь запускал бота (для рассылки объявлений). */
+export function registerUser(id) {
+  load();
+  const key = String(id);
+  if (!users[key]) {
+    users[key] = {};
+    save();
+  }
+}
+
+/** ID всех пользователей, которые когда-либо запускали бота / выбирали группу. */
+export function getAllUserIds() {
+  load();
+  return Object.keys(users).filter((id) => /^\d+$/.test(id));
+}
