@@ -27,6 +27,23 @@ export function isDbEnabled() {
   return Boolean(DATABASE_URL);
 }
 
+/**
+ * Убирает из строки подключения параметры sslmode/sslrootcert/sslkey/sslcert.
+ * В новых версиях pg они трансформируются в режим verify-full и перекрывают наш
+ * явный `ssl`, а также выдают предупреждение. SSL включаем сами через опцию `ssl`.
+ */
+function sanitizeConnectionString(url) {
+  try {
+    const u = new URL(url);
+    for (const k of ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslcompression']) {
+      u.searchParams.delete(k);
+    }
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 /** Инициализирует пул соединений и создаёт таблицу (идемпотентно). */
 export async function initDb() {
   if (ready) return ready;
@@ -35,19 +52,29 @@ export async function initDb() {
       console.log('База данных не подключена (DATABASE_URL не задан) — пользователи в data/users.json.');
       return;
     }
+    const host = (() => {
+      try {
+        return new URL(DATABASE_URL).hostname;
+      } catch {
+        return '';
+      }
+    })();
+    const isLocal = /(localhost|127\.0\.0\.1|::1)/.test(host);
     pool = new Pool({
-      connectionString: DATABASE_URL,
-      ssl:
-        /(localhost|127\.0\.0\.1|::1)/.test(new URL(DATABASE_URL).hostname)
-          ? false
-          : { rejectUnauthorized: false },
+      connectionString: sanitizeConnectionString(DATABASE_URL),
+      ssl: isLocal ? false : { rejectUnauthorized: false },
       max: 3,
-      connectionTimeoutMillis: 8000,
+      connectionTimeoutMillis: 10000,
     });
+    await pool.query('SELECT 1');
+    console.log(`Postgres доступен (${host || 'хост не определён'}): создаю таблицу…`);
     await pool.query(SCHEMA);
     console.log('Postgres подключен: пользователи будут храниться в базе (bot_users).');
   })().catch((err) => {
-    console.error(`Не удалось подключиться к базе: ${err && err.message ? err.message : err}`);
+    console.error(
+      `Не удалось подключиться к базе: ${err && err.message ? err.message : err}\n` +
+        'Проверьте DATABASE_URL и доступность базы. Бот продолжит работать без персистентного хранилища.',
+    );
     pool = null;
     throw err;
   });
