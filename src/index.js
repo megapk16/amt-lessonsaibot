@@ -2,9 +2,9 @@ import { Telegraf } from 'telegraf';
 import { ADMIN_IDS, BOT_TOKEN } from './config.js';
 import { getCorpora, getWeekSheets } from './cache.js';
 import { findCorpus, findWeek } from './resolve.js';
-import { getAllUserIds, getUser, registerUser, setUser } from './users.js';
+import { getAllUserIds, getAllUsers, getUser, initUsers, registerUser, setUser, storageInfo } from './users.js';
 import { broadcastAll } from './broadcast.js';
-import { renderScheduleText, formatWeekRange } from './render-text.js';
+import { escapeHtml, renderScheduleText, formatWeekRange } from './render-text.js';
 import { renderScheduleImage } from './render-image.js';
 import { startHealthServer } from './health.js';
 import { startMorningScheduler } from './changes.js';
@@ -30,8 +30,8 @@ const TELEGRAM_TEXT_LIMIT = 3800;
 
 // Запоминаем каждого, кто пишет боту или жмёт кнопки: /start, выбор корпуса/недели/группы,
 // получение расписания и т.д. — все они попадут в рассылку объявлений.
-bot.use((ctx, next) => {
-  if (ctx.from && !ctx.from.is_bot) registerUser(ctx.from.id);
+bot.use(async (ctx, next) => {
+  if (ctx.from && !ctx.from.is_bot) await registerUser(ctx.from.id, ctx.from);
   return next();
 });
 
@@ -64,7 +64,7 @@ async function sendMainMenu(ctx, text) {
 }
 
 bot.start(async (ctx) => {
-  registerUser(ctx.from.id);
+  await registerUser(ctx.from.id, ctx.from);
   const user = getUser(ctx.from.id);
   const text = user.myCorpus && user.myGroup
     ? `👋 С возвращением! Ваша группа: <b>${user.myGroup}</b>.\nКаждое утро в 7:00 присылаю изменения в её расписании, если они появятся.\nВыберите корпус:`
@@ -73,6 +73,9 @@ bot.start(async (ctx) => {
 });
 
 bot.help(async (ctx) => {
+  const admin = ADMIN_IDS.includes(ctx.from.id)
+    ? '\n\nКоманды админа:\n/announce текст — рассылка всем пользователям\n/users — список всех пользователей бота'
+    : '';
   await ctx.reply(
     'Команды:\n' +
       '/start — выбрать корпус и группу\n' +
@@ -81,7 +84,8 @@ bot.help(async (ctx) => {
       'Расписание берётся с сайта техникума и присылается текстом или картинкой.\n\n' +
       'Чтобы получать уведомления об изменениях: выберите свою группу и нажмите «⭐ Сделать моей группой». ' +
       'Каждое утро в 7:00 бот проверяет расписание и присылает изменения, если они появились. ' +
-      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».',
+      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».' +
+      admin,
   );
 });
 
@@ -111,6 +115,45 @@ bot.command('announce', async (ctx) => {
     );
   } catch (err) {
     await ctx.reply(`Не удалось разослать: ${err.message}`);
+  }
+});
+
+bot.command('users', async (ctx) => {
+  if (!ADMIN_IDS.includes(ctx.from.id)) {
+    console.log(`[users] отказ: id ${ctx.from.id} не указан в ADMIN_ID (${ADMIN_IDS.join(',') || 'не задан'})`);
+    return;
+  }
+  const list = getAllUsers();
+  const header =
+    `👥 <b>Пользователи бота</b> (${list.length})\n` +
+    `Хранилище: ${storageInfo()}\n` +
+    `Подписчиков на утренние уведомления: ${list.filter((u) => u.myCorpus && u.myGroup).length}\n`;
+  if (!list.length) {
+    await ctx.reply(`${header}\nПользователей пока нет.`);
+    return;
+  }
+  const lines = list.map((u, i) => {
+    const name = [u.firstName, u.lastName].filter(Boolean).join(' ').trim();
+    const link = u.username ? `@${escapeHtml(u.username)}` : (name ? escapeHtml(name) : 'без имени');
+    const details = [];
+    if (u.corpus && u.group) details.push(`выбрано: ${escapeHtml(u.corpus)} / ${escapeHtml(u.group)}`);
+    if (u.format) details.push(`формат: ${escapeHtml(u.format)}`);
+    if (u.myCorpus && u.myGroup) details.push(`⭐ ${escapeHtml(u.myCorpus)} / ${escapeHtml(u.myGroup)}`);
+    return `${i + 1}. <a href="tg://user?id=${escapeHtml(u.id)}">${link}</a> · ID ${escapeHtml(u.id)}` +
+      (details.length ? `\n    ${details.join(' · ')}` : '');
+  });
+  const chunks = [];
+  let current = header;
+  for (const line of lines) {
+    if (current.length + line.length + 2 > TELEGRAM_TEXT_LIMIT) {
+      chunks.push(current);
+      current = '';
+    }
+    current += (current ? '\n' : '') + line;
+  }
+  if (current) chunks.push(current);
+  for (const chunk of chunks) {
+    await ctx.reply(chunk, { parse_mode: 'HTML', disable_web_page_preview: true });
   }
 });
 
@@ -180,7 +223,7 @@ bot.action(/^group:(.+)$/, async (ctx) => {
   }
   const { corpusId, group, weekStart, weekEnd } = payload;
   const user = getUser(ctx.from.id);
-  setUser(ctx.from.id, { corpus: corpusId, group });
+  await setUser(ctx.from.id, { corpus: corpusId, group });
   const isDefault = user.myCorpus === corpusId && user.myGroup === group;
   const wish = user.format === 'text' ? 'текст' : user.format === 'image' ? 'картинку' : null;
   const text = `Группа <b>${group}</b>.\nВ каком виде прислать расписание?` + (wish ? ` (в прошлый раз вы выбирали ${wish})` : '');
@@ -196,7 +239,7 @@ bot.action(/^(mydef|unsub):(.+)$/, async (ctx) => {
   }
   const userId = ctx.from.id;
   const makeDefault = kind === 'mydef';
-  setUser(userId, makeDefault
+  await setUser(userId, makeDefault
     ? { myCorpus: payload.corpusId, myGroup: payload.group }
     : { myCorpus: null, myGroup: null });
 
@@ -256,7 +299,7 @@ async function sendSchedule(ctx, corpusId, group, format, weekStart, weekEnd) {
     const text = html.length <= TELEGRAM_TEXT_LIMIT ? html : html.slice(0, TELEGRAM_TEXT_LIMIT) + '\n…';
     await ctx.reply(text, { parse_mode: 'HTML', ...keyboard });
   }
-  setUser(userId, { corpus: corpusId, group, format });
+  await setUser(userId, { corpus: corpusId, group, format });
 }
 
 bot.action(/^fmt:(.+)$/, async (ctx) => {
@@ -283,8 +326,10 @@ bot.catch((err, ctx) => {
 // На Render сервис должен слушать порт из PORT; локально PORT не задан — сервер не поднимается.
 startHealthServer();
 
-console.log(`Админ-команда /announce: ${ADMIN_IDS.length ? `включена (ADMIN_ID: ${ADMIN_IDS.join(', ')})` : 'выключена — не задан ADMIN_ID'}`);
-console.log(`Сохранено пользователей для рассылки: ${getAllUserIds().length}`);
+console.log(`Админ-команды /announce и /users: ${ADMIN_IDS.length ? `включены (ADMIN_ID: ${ADMIN_IDS.join(', ')})` : 'выключены — не задан ADMIN_ID'}`);
+
+await initUsers();
+console.log(`Сохранено пользователей для рассылки: ${getAllUserIds().length} (хранилище: ${storageInfo()})`);
 
 startMorningScheduler(bot);
 

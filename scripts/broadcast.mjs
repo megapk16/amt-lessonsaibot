@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { Telegram } from 'telegraf';
 import { BOT_TOKEN } from '../src/config.js';
 import { broadcastAll } from '../src/broadcast.js';
+import { initUsers } from '../src/users.js';
 
 const args = process.argv.slice(2);
 let text = '';
@@ -29,6 +30,7 @@ if (!dryRun && !BOT_TOKEN) {
 }
 
 const telegram = new Telegram(BOT_TOKEN || 'dry-run');
+await initUsers();
 const res = await broadcastAll({
   telegram,
   text,

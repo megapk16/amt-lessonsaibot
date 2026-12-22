@@ -1,4 +1,7 @@
 import { runMorningSnapshot, formatChangesMessage, zonedClock } from '../src/changes.js';
+import { initUsers } from '../src/users.js';
+
+await initUsers();
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');

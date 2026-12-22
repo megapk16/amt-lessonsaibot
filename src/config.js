@@ -13,6 +13,10 @@ export const CACHE_DIR = path.join(ROOT, 'cache');
 export const SNAPSHOTS_DIR = path.join(DATA_DIR, 'snapshots');
 export const USERS_FILE = path.join(DATA_DIR, 'users.json');
 
+// Строка подключения к Postgres (Neon/Supabase и т.п.). Если не задана — пользователи
+// хранятся во временном файле data/users.json (сбрасывается на Render после передеплоя).
+export const DATABASE_URL = process.env.DATABASE_URL || '';
+
 export const BOT_TOKEN = process.env.BOT_TOKEN || '';
 // Telegram ID администратора(ов) для команды /announce (несколько — через запятую)
 export const ADMIN_IDS = String(process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
