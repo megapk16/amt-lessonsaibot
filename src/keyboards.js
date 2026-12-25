@@ -6,10 +6,6 @@ export const WEEK_OPTIONS = 8;
 
 const DATE_RE = /^(\d{4}-\d{2}-\d{2})$/;
 
-export function feedbackButton() {
-  return Markup.button.callback('💬 Вопросы, отзывы и предложения', 'feedback');
-}
-
 export function feedbackPromptKeyboard() {
   return Markup.inlineKeyboard([
     [Markup.button.callback('‹ Отмена', 'feedback_cancel')],
@@ -64,7 +60,6 @@ export function weekSuffix(weekStart, weekEnd) {
 
 export function corpusKeyboard(corpora) {
   const rows = corpora.map((c) => [Markup.button.callback(`${c.title} (${c.weeks.length} нед.)`, `corpus:${c.id}`)]);
-  rows.push([feedbackButton()]);
   return Markup.inlineKeyboard(rows);
 }
 
@@ -78,7 +73,6 @@ export function groupsKeyboard(corpusId, week, sheets) {
     rows.push(row);
   }
   rows.push([Markup.button.callback('‹ Другая неделя', `corpus:${corpusId}`)]);
-  rows.push([feedbackButton()]);
   return Markup.inlineKeyboard(rows);
 }
 
@@ -89,7 +83,6 @@ export function weeksKeyboard(corpusId, weeks, todayIso = localIsoDate(new Date(
     return [Markup.button.callback(label, `week:${corpusId}:${w.start}:${w.end}`)];
   });
   rows.push([Markup.button.callback('‹ Назад к корпусам', 'start')]);
-  rows.push([feedbackButton()]);
   return Markup.inlineKeyboard(rows);
 }
 
@@ -109,7 +102,6 @@ export function formatKeyboard(corpusId, group, weekStart = '', weekEnd = '', is
     ],
     [notifyButton('fmt', corpusId, group, suffix, isDefault)],
     [Markup.button.callback('‹ Другая группа', `corpus:${corpusId}`)],
-    [feedbackButton()],
   ]);
 }
 
@@ -124,7 +116,6 @@ export function resultKeyboard(corpusId, group, format, weekStart = '', weekEnd 
     ],
     [notifyButton(`res:${format}`, corpusId, group, suffix, isDefault)],
     [Markup.button.callback('🎓 Меню', 'start')],
-    [feedbackButton()],
   ]);
 }
 
@@ -164,10 +155,7 @@ export function dayChip(day) {
 }
 
 export function loadingKeyboard() {
-  return Markup.inlineKeyboard([
-    [Markup.button.callback('🎓 Меню', 'start')],
-    [feedbackButton()],
-  ]);
+  return Markup.inlineKeyboard([[Markup.button.callback('🎓 Меню', 'start')]]);
 }
 
 export function parseGroupPayload(text) {
