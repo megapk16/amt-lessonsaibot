@@ -10,6 +10,7 @@ import { startHealthServer } from './health.js';
 import { startMorningScheduler } from './changes.js';
 import {
   corpusKeyboard,
+  feedbackPromptKeyboard,
   formatKeyboard,
   groupsKeyboard,
   loadingKeyboard,
@@ -28,10 +29,26 @@ if (!BOT_TOKEN) {
 const bot = new Telegraf(BOT_TOKEN);
 const TELEGRAM_TEXT_LIMIT = 3800;
 
+// Пользователи, от которых ждём текст для «Вопросов, отзывов и предложений»: id → время нажатия кнопки.
+const pendingFeedback = new Map();
+const FEEDBACK_TTL_MS = 60 * 60 * 1000;
+const FEEDBACK_TEXT_LIMIT = 3500;
+const FEEDBACK_PROMPT =
+  '✍️ <b>Вопросы, отзывы и предложения</b>\n\n' +
+  'Напишите вопрос, отзыв или предложение одним сообщением — я передам его администратору бота.';
+
 // Запоминаем каждого, кто пишет боту или жмёт кнопки: /start, выбор корпуса/недели/группы,
 // получение расписания и т.д. — все они попадут в рассылку объявлений.
 bot.use(async (ctx, next) => {
   if (ctx.from && !ctx.from.is_bot) await registerUser(ctx.from.id, ctx.from);
+  // Любая кнопка или команда отменяет ожидание текста отзыва.
+  if (ctx.from && ctx.from.id) {
+    if (ctx.callbackQuery) {
+      pendingFeedback.delete(ctx.from.id);
+    } else if (ctx.message && typeof ctx.message.text === 'string' && ctx.message.text.startsWith('/')) {
+      pendingFeedback.delete(ctx.from.id);
+    }
+  }
   return next();
 });
 
@@ -63,6 +80,38 @@ async function sendMainMenu(ctx, text) {
   await ctx.reply(text, { parse_mode: 'HTML', ...corpusKeyboard(corpora) });
 }
 
+async function handleFeedback(ctx, rawText) {
+  const text = String(rawText || '').trim();
+  const user = ctx.from;
+  const fullName = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+  const who = user.username ? `@${escapeHtml(user.username)}` : escapeHtml(fullName || 'без имени');
+  const body = text.length > FEEDBACK_TEXT_LIMIT ? `${text.slice(0, FEEDBACK_TEXT_LIMIT)}…` : text;
+  const notification =
+    '📩 Получено новое уведомление:\n' +
+    `«${escapeHtml(body)}»\n\n` +
+    `От: <a href="tg://user?id=${escapeHtml(user.id)}">${who}</a> · ID ${escapeHtml(user.id)}`;
+
+  let delivered = 0;
+  for (const adminId of ADMIN_IDS) {
+    try {
+      await ctx.telegram.sendMessage(adminId, notification, {
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+      delivered += 1;
+    } catch (err) {
+      console.error(`[feedback] не удалось отправить уведомление админу ${adminId}: ${err.message}`);
+    }
+  }
+  if (!ADMIN_IDS.length) console.log('[feedback] ADMIN_ID не задан — уведомление некому отправить');
+
+  if (delivered) {
+    await ctx.reply('✅ Спасибо! Ваше сообщение отправлено администратору.', loadingKeyboard());
+  } else {
+    await ctx.reply('⚠️ Не удалось отправить сообщение администратору. Попробуйте позже.', loadingKeyboard());
+  }
+}
+
 bot.start(async (ctx) => {
   await registerUser(ctx.from.id, ctx.from);
   const user = getUser(ctx.from.id);
@@ -84,7 +133,9 @@ bot.help(async (ctx) => {
       'Расписание берётся с сайта техникума и присылается текстом или картинкой.\n\n' +
       'Чтобы получать уведомления об изменениях: выберите свою группу и нажмите «⭐ Сделать моей группой». ' +
       'Каждое утро в 7:00 бот проверяет расписание и присылает изменения, если они появились. ' +
-      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».' +
+      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».\n\n' +
+      'Кнопка «💬 Вопросы, отзывы и предложения» есть в каждом меню — через неё можно задать вопрос, ' +
+      'оставить отзыв или предложение администратору бота.' +
       admin,
   );
 });
@@ -158,7 +209,29 @@ bot.command('users', async (ctx) => {
 });
 
 bot.on('text', async (ctx) => {
+  const requestedAt = pendingFeedback.get(ctx.from.id);
+  if (requestedAt && Date.now() - requestedAt <= FEEDBACK_TTL_MS) {
+    pendingFeedback.delete(ctx.from.id);
+    await handleFeedback(ctx, ctx.message.text);
+    return;
+  }
+  pendingFeedback.delete(ctx.from.id);
   await sendMainMenu(ctx, 'Выберите корпус:');
+});
+
+bot.action('feedback', async (ctx) => {
+  pendingFeedback.set(ctx.from.id, Date.now());
+  await answerSafe(ctx, FEEDBACK_PROMPT, feedbackPromptKeyboard());
+});
+
+bot.action('feedback_cancel', async (ctx) => {
+  pendingFeedback.delete(ctx.from.id);
+  try {
+    const corpora = await getCorpora();
+    await answerSafe(ctx, 'Выберите корпус:', corpusKeyboard(corpora));
+  } catch (err) {
+    await answerSafe(ctx, `Ошибка: ${err.message}`);
+  }
 });
 
 bot.action('start', async (ctx) => {
