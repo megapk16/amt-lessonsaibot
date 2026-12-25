@@ -9,6 +9,8 @@ import { renderScheduleImage } from './render-image.js';
 import { startHealthServer } from './health.js';
 import { startMorningScheduler } from './changes.js';
 import {
+  adminReplyActionsKeyboard,
+  adminReplyCancelKeyboard,
   corpusKeyboard,
   feedbackPromptKeyboard,
   formatKeyboard,
@@ -37,16 +39,34 @@ const FEEDBACK_PROMPT =
   '✍️ <b>Вопросы, отзывы и предложения</b>\n\n' +
   'Напишите вопрос, отзыв или предложение одним сообщением — я передам его администратору бота.';
 
+// Администраторы, от которых ждём текст ответа: id админа → { userId, ts }.
+const pendingAdminReply = new Map();
+const ADMIN_REPLY_TTL_MS = 24 * 60 * 60 * 1000;
+// Уведомления админов, на которые можно ответить реплаем: "adminId:messageId" → { userId, ts }.
+const feedbackThreads = new Map();
+const FEEDBACK_THREAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function rememberFeedbackThread(adminId, messageId, userId) {
+  if (!messageId) return;
+  const now = Date.now();
+  for (const [key, item] of feedbackThreads) {
+    if (now - item.ts > FEEDBACK_THREAD_TTL_MS) feedbackThreads.delete(key);
+  }
+  feedbackThreads.set(`${adminId}:${messageId}`, { userId, ts: now });
+}
+
 // Запоминаем каждого, кто пишет боту или жмёт кнопки: /start, выбор корпуса/недели/группы,
 // получение расписания и т.д. — все они попадут в рассылку объявлений.
 bot.use(async (ctx, next) => {
   if (ctx.from && !ctx.from.is_bot) await registerUser(ctx.from.id, ctx.from);
-  // Любая кнопка или команда отменяет ожидание текста отзыва.
+  // Любая кнопка или команда отменяет ожидание текста отзыва/ответа.
   if (ctx.from && ctx.from.id) {
     if (ctx.callbackQuery) {
       pendingFeedback.delete(ctx.from.id);
+      pendingAdminReply.delete(ctx.from.id);
     } else if (ctx.message && typeof ctx.message.text === 'string' && ctx.message.text.startsWith('/')) {
       pendingFeedback.delete(ctx.from.id);
+      pendingAdminReply.delete(ctx.from.id);
     }
   }
   return next();
@@ -94,10 +114,12 @@ async function handleFeedback(ctx, rawText) {
   let delivered = 0;
   for (const adminId of ADMIN_IDS) {
     try {
-      await ctx.telegram.sendMessage(adminId, notification, {
+      const sent = await ctx.telegram.sendMessage(adminId, notification, {
         parse_mode: 'HTML',
         disable_web_page_preview: true,
+        ...adminReplyActionsKeyboard(user.id),
       });
+      rememberFeedbackThread(adminId, sent && sent.message_id, user.id);
       delivered += 1;
     } catch (err) {
       console.error(`[feedback] не удалось отправить уведомление админу ${adminId}: ${err.message}`);
@@ -112,6 +134,24 @@ async function handleFeedback(ctx, rawText) {
   }
 }
 
+async function sendAdminReply(ctx, targetId, rawText) {
+  const text = String(rawText || '').trim();
+  const body = text.length > FEEDBACK_TEXT_LIMIT ? `${text.slice(0, FEEDBACK_TEXT_LIMIT)}…` : text;
+  const message =
+    '💬 <b>Ответ администратора на ваше сообщение:</b>\n' +
+    `«${escapeHtml(body)}»`;
+  try {
+    await ctx.telegram.sendMessage(targetId, message, {
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+      ...loadingKeyboard(),
+    });
+    await ctx.reply(`✅ Ответ отправлен пользователю (ID ${targetId}).`, loadingKeyboard());
+  } catch (err) {
+    await ctx.reply(`⚠️ Не удалось отправить ответ пользователю (ID ${targetId}): ${err.message}`);
+  }
+}
+
 bot.start(async (ctx) => {
   await registerUser(ctx.from.id, ctx.from);
   const user = getUser(ctx.from.id);
@@ -123,7 +163,8 @@ bot.start(async (ctx) => {
 
 bot.help(async (ctx) => {
   const admin = ADMIN_IDS.includes(ctx.from.id)
-    ? '\n\nКоманды админа:\n/announce текст — рассылка всем пользователям\n/users — список всех пользователей бота'
+    ? '\n\nКоманды админа:\n/announce текст — рассылка всем пользователям\n/users — список всех пользователей бота' +
+      '\n\nОтвет на сообщение: нажмите «↩️ Ответить» под уведомлением или ответьте реплаем (свайпом) на него.'
     : '';
   await ctx.reply(
     'Команды:\n' +
@@ -209,6 +250,23 @@ bot.command('users', async (ctx) => {
 });
 
 bot.on('text', async (ctx) => {
+  if (ADMIN_IDS.includes(ctx.from.id) && ctx.message.reply_to_message) {
+    const ref = feedbackThreads.get(`${ctx.from.id}:${ctx.message.reply_to_message.message_id}`);
+    if (ref) {
+      await sendAdminReply(ctx, ref.userId, ctx.message.text);
+      return;
+    }
+  }
+  const pendingReply = pendingAdminReply.get(ctx.from.id);
+  if (pendingReply) {
+    pendingAdminReply.delete(ctx.from.id);
+    if (Date.now() - pendingReply.ts > ADMIN_REPLY_TTL_MS) {
+      await ctx.reply('Время ожидания ответа истекло. Нажмите «↩️ Ответить» под уведомлением ещё раз.');
+      return;
+    }
+    await sendAdminReply(ctx, pendingReply.userId, ctx.message.text);
+    return;
+  }
   const requestedAt = pendingFeedback.get(ctx.from.id);
   if (requestedAt && Date.now() - requestedAt <= FEEDBACK_TTL_MS) {
     pendingFeedback.delete(ctx.from.id);
@@ -217,6 +275,40 @@ bot.on('text', async (ctx) => {
   }
   pendingFeedback.delete(ctx.from.id);
   await sendMainMenu(ctx, 'Выберите корпус:');
+});
+
+bot.action(/^fb_reply:(\d+)$/, async (ctx) => {
+  if (!ADMIN_IDS.includes(ctx.from.id)) {
+    await ctx.answerCbQuery('Ответить может только администратор бота').catch(() => {});
+    return;
+  }
+  const userId = ctx.match[1];
+  pendingAdminReply.set(ctx.from.id, { userId, ts: Date.now() });
+  await ctx.answerCbQuery('Напишите ответ').catch(() => {});
+  try {
+    await ctx.editMessageReplyMarkup(adminReplyCancelKeyboard(userId).reply_markup);
+  } catch {
+    // сообщение могло быть удалено
+  }
+  await ctx.reply(
+    `✍️ Напишите ответ для пользователя (ID ${userId}) — он придёт ему в Telegram как ответ администратора.`,
+    adminReplyCancelKeyboard(userId),
+  );
+});
+
+bot.action(/^fb_cancel:(\d+)$/, async (ctx) => {
+  if (!ADMIN_IDS.includes(ctx.from.id)) {
+    await ctx.answerCbQuery('Доступно только администратору').catch(() => {});
+    return;
+  }
+  const userId = ctx.match[1];
+  pendingAdminReply.delete(ctx.from.id);
+  await ctx.answerCbQuery('Отменено').catch(() => {});
+  try {
+    await ctx.editMessageReplyMarkup(adminReplyActionsKeyboard(userId).reply_markup);
+  } catch {
+    // сообщение могло быть удалено
+  }
 });
 
 bot.action('feedback', async (ctx) => {

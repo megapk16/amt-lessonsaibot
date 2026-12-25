@@ -16,6 +16,18 @@ export function feedbackPromptKeyboard() {
   ]);
 }
 
+export function adminReplyActionsKeyboard(userId) {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback('↩️ Ответить', `fb_reply:${userId}`)],
+  ]);
+}
+
+export function adminReplyCancelKeyboard(userId) {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback('‹ Отмена', `fb_cancel:${userId}`)],
+  ]);
+}
+
 export function weekSuffix(weekStart, weekEnd) {
   if (!weekStart) return '';
   return `:${weekStart}:${weekEnd || weekStart}`;
