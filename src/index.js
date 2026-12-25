@@ -92,15 +92,6 @@ async function answerSafe(ctx, text, extra) {
   await editOrReply(ctx, text, extra);
 }
 
-// Параметры ответа с постоянной нижней клавиатурой; inline-клавиатура, если передана, объединяется с ней.
-function replyExtra(extra = {}) {
-  const inline = extra.reply_markup || {};
-  return {
-    ...extra,
-    reply_markup: { ...mainReplyKeyboardMarkup(), ...inline },
-  };
-}
-
 async function sendMainMenu(ctx, text) {
   let corpora;
   try {
@@ -109,12 +100,12 @@ async function sendMainMenu(ctx, text) {
     await ctx.reply(`Сайт техникума сейчас недоступен: ${err.message}. Попробуйте позже.`);
     return;
   }
-  await ctx.reply(text, replyExtra({ parse_mode: 'HTML', ...corpusKeyboard(corpora) }));
+  await ctx.reply(text, { parse_mode: 'HTML', ...corpusKeyboard(corpora) });
 }
 
 async function startFeedback(ctx) {
   pendingFeedback.set(ctx.from.id, Date.now());
-  await ctx.reply(FEEDBACK_PROMPT, replyExtra({ parse_mode: 'HTML', ...feedbackPromptKeyboard() }));
+  await ctx.reply(FEEDBACK_PROMPT, { parse_mode: 'HTML', ...feedbackPromptKeyboard() });
 }
 
 async function handleMyGroup(ctx) {
@@ -160,7 +151,7 @@ async function handleNotifications(ctx) {
     `Ваша группа: <b>${escapeHtml(user.myGroup)}</b>` +
     (corpusTitle ? ` · ${escapeHtml(corpusTitle)}` : '') + '.\n' +
     'Каждое утро в 7:00 бот присылает изменения в расписании, если они появились.';
-  await ctx.reply(text, replyExtra({ parse_mode: 'HTML', ...notificationsKeyboard(user.myCorpus, user.myGroup) }));
+  await ctx.reply(text, { parse_mode: 'HTML', ...notificationsKeyboard(user.myCorpus, user.myGroup) });
 }
 
 async function handleFeedback(ctx, rawText) {
@@ -219,9 +210,10 @@ bot.start(async (ctx) => {
   await registerUser(ctx.from.id, ctx.from);
   const user = getUser(ctx.from.id);
   const text = user.myCorpus && user.myGroup
-    ? `👋 С возвращением! Ваша группа: <b>${user.myGroup}</b>.\nКаждое утро в 7:00 присылаю изменения в её расписании, если они появятся.\nВыберите корпус:`
-    : '👋 Привет! Это бот расписания ГАПОУ СО «АМТ».\nВыберите <b>корпус</b>, в котором учится ваша группа:';
-  await sendMainMenu(ctx, text);
+    ? `👋 С возвращением! Ваша группа: <b>${user.myGroup}</b>.\nКаждое утро в 7:00 присылаю изменения в её расписании, если они появятся.`
+    : '👋 Привет! Это бот расписания ГАПОУ СО «АМТ».';
+  await ctx.reply(text, { parse_mode: 'HTML', reply_markup: mainReplyKeyboardMarkup() });
+  await sendMainMenu(ctx, 'Выберите <b>корпус</b>, в котором учится ваша группа:');
 });
 
 async function sendHelp(ctx) {
@@ -245,7 +237,7 @@ async function sendHelp(ctx) {
       'Каждое утро в 7:00 бот проверяет расписание и присылает изменения, если они появились. ' +
       'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».' +
       admin,
-    replyExtra(),
+    { reply_markup: mainReplyKeyboardMarkup() },
   );
 }
 
