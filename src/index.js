@@ -16,6 +16,9 @@ import {
   formatKeyboard,
   groupsKeyboard,
   loadingKeyboard,
+  mainReplyKeyboardMarkup,
+  NAV_LABELS,
+  notificationsKeyboard,
   parseFmtPayload,
   parseGroupPayload,
   parseNotifyPayload,
@@ -89,6 +92,15 @@ async function answerSafe(ctx, text, extra) {
   await editOrReply(ctx, text, extra);
 }
 
+// Параметры ответа с постоянной нижней клавиатурой; inline-клавиатура, если передана, объединяется с ней.
+function replyExtra(extra = {}) {
+  const inline = extra.reply_markup || {};
+  return {
+    ...extra,
+    reply_markup: { ...mainReplyKeyboardMarkup(), ...inline },
+  };
+}
+
 async function sendMainMenu(ctx, text) {
   let corpora;
   try {
@@ -97,7 +109,58 @@ async function sendMainMenu(ctx, text) {
     await ctx.reply(`Сайт техникума сейчас недоступен: ${err.message}. Попробуйте позже.`);
     return;
   }
-  await ctx.reply(text, { parse_mode: 'HTML', ...corpusKeyboard(corpora) });
+  await ctx.reply(text, replyExtra({ parse_mode: 'HTML', ...corpusKeyboard(corpora) }));
+}
+
+async function startFeedback(ctx) {
+  pendingFeedback.set(ctx.from.id, Date.now());
+  await ctx.reply(FEEDBACK_PROMPT, replyExtra({ parse_mode: 'HTML', ...feedbackPromptKeyboard() }));
+}
+
+async function handleMyGroup(ctx) {
+  const user = getUser(ctx.from.id);
+  if (!user.myCorpus || !user.myGroup) {
+    await sendMainMenu(
+      ctx,
+      '⭐ Своя группа пока не выбрана.\n' +
+        'Выберите корпус, неделю и группу, затем нажмите «⭐ Сделать моей группой» — ' +
+        'и здесь можно будет открывать её расписание в один клик.',
+    );
+    return;
+  }
+  try {
+    await ctx.replyWithChatAction('typing').catch(() => {});
+    await sendSchedule(ctx, user.myCorpus, user.myGroup, user.format === 'image' ? 'image' : 'text', '', '');
+  } catch (err) {
+    await ctx.reply(`Не получилось: ${err.message}`, loadingKeyboard());
+  }
+}
+
+async function handleNotifications(ctx) {
+  const user = getUser(ctx.from.id);
+  if (!user.myCorpus || !user.myGroup) {
+    await sendMainMenu(
+      ctx,
+      '🔔 Уведомления об изменениях пока не включены.\n' +
+        'Выберите корпус, неделю и группу, затем нажмите «⭐ Сделать моей группой» — ' +
+        'и бот каждое утро в 7:00 будет присылать изменения в расписании.',
+    );
+    return;
+  }
+  let corpusTitle = '';
+  try {
+    const corpora = await getCorpora();
+    const corpus = findCorpus(corpora, user.myCorpus);
+    corpusTitle = corpus ? corpus.title : '';
+  } catch {
+    // без названия корпуса тоже обойдёмся
+  }
+  const text =
+    '🔔 Уведомления об изменениях включены.\n' +
+    `Ваша группа: <b>${escapeHtml(user.myGroup)}</b>` +
+    (corpusTitle ? ` · ${escapeHtml(corpusTitle)}` : '') + '.\n' +
+    'Каждое утро в 7:00 бот присылает изменения в расписании, если они появились.';
+  await ctx.reply(text, replyExtra({ parse_mode: 'HTML', ...notificationsKeyboard(user.myCorpus, user.myGroup) }));
 }
 
 async function handleFeedback(ctx, rawText) {
@@ -161,7 +224,7 @@ bot.start(async (ctx) => {
   await sendMainMenu(ctx, text);
 });
 
-bot.help(async (ctx) => {
+async function sendHelp(ctx) {
   const admin = ADMIN_IDS.includes(ctx.from.id)
     ? '\n\nКоманды админа:\n/announce текст — рассылка всем пользователям\n/users — список всех пользователей бота' +
       '\n\nОтвет на сообщение: нажмите «↩️ Ответить» под уведомлением или ответьте реплаем (свайпом) на него.'
@@ -172,13 +235,22 @@ bot.help(async (ctx) => {
       '/menu — меню выбора\n' +
       '/help — эта справка\n\n' +
       'Расписание берётся с сайта техникума и присылается текстом или картинкой.\n\n' +
+      'Кнопки внизу экрана:\n' +
+      '📅 Расписание — выбрать корпус, неделю и группу\n' +
+      '⭐ Моя группа — сразу открыть расписание своей группы\n' +
+      '🔔 Уведомления — включить или отключить утренние уведомления\n' +
+      '💬 Вопросы, отзывы и предложения — написать администратору бота\n' +
+      '❓ Помощь — эта справка\n\n' +
       'Чтобы получать уведомления об изменениях: выберите свою группу и нажмите «⭐ Сделать моей группой». ' +
       'Каждое утро в 7:00 бот проверяет расписание и присылает изменения, если они появились. ' +
-      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».\n\n' +
-      'Кнопка «💬 Вопросы, отзывы и предложения» есть в каждом меню — через неё можно задать вопрос, ' +
-      'оставить отзыв или предложение администратору бота.' +
+      'Отключить уведомления можно кнопкой «🔕 Отключить уведомления».' +
       admin,
+    replyExtra(),
   );
+}
+
+bot.help(async (ctx) => {
+  await sendHelp(ctx);
 });
 
 bot.command('menu', async (ctx) => {
@@ -250,6 +322,33 @@ bot.command('users', async (ctx) => {
 });
 
 bot.on('text', async (ctx) => {
+  const text = String(ctx.message.text || '').trim();
+
+  // Кнопки нижней клавиатуры.
+  const navHandlers = {
+    [NAV_LABELS.menu]: async () => {
+      await sendMainMenu(ctx, 'Выберите корпус:');
+    },
+    [NAV_LABELS.myGroup]: async () => {
+      await handleMyGroup(ctx);
+    },
+    [NAV_LABELS.notifications]: async () => {
+      await handleNotifications(ctx);
+    },
+    [NAV_LABELS.feedback]: async () => {
+      await startFeedback(ctx);
+    },
+    [NAV_LABELS.help]: async () => {
+      await sendHelp(ctx);
+    },
+  };
+  if (Object.prototype.hasOwnProperty.call(navHandlers, text)) {
+    pendingFeedback.delete(ctx.from.id);
+    pendingAdminReply.delete(ctx.from.id);
+    await navHandlers[text]();
+    return;
+  }
+
   if (ADMIN_IDS.includes(ctx.from.id) && ctx.message.reply_to_message) {
     const ref = feedbackThreads.get(`${ctx.from.id}:${ctx.message.reply_to_message.message_id}`);
     if (ref) {

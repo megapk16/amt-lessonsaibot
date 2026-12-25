@@ -22,6 +22,35 @@ export function adminReplyActionsKeyboard(userId) {
   ]);
 }
 
+export const NAV_LABELS = {
+  menu: '📅 Расписание',
+  myGroup: '⭐ Моя группа',
+  notifications: '🔔 Уведомления',
+  feedback: '💬 Вопросы, отзывы и предложения',
+  help: '❓ Помощь',
+};
+
+/** Постоянная нижняя клавиатура (у строки ввода сообщения). */
+export function mainReplyKeyboardMarkup() {
+  const rows = [
+    [NAV_LABELS.menu, NAV_LABELS.myGroup],
+    [NAV_LABELS.notifications, NAV_LABELS.help],
+    [NAV_LABELS.feedback],
+  ];
+  return {
+    keyboard: rows.map((row) => row.map((text) => ({ text }))),
+    resize_keyboard: true,
+    is_persistent: true,
+  };
+}
+
+export function notificationsKeyboard(corpusId, group) {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback('🔕 Отключить уведомления', `unsub:fmt:${corpusId}:${group}`)],
+    [Markup.button.callback('📅 Выбрать другую группу', 'start')],
+  ]);
+}
+
 export function adminReplyCancelKeyboard(userId) {
   return Markup.inlineKeyboard([
     [Markup.button.callback('‹ Отмена', `fb_cancel:${userId}`)],
